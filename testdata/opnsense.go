@@ -13,11 +13,13 @@ import (
 func MockOpnsenseServer() (string, func()) {
 	mux := http.NewServeMux()
 
+	hostOverrideUUID := "a8fc82d9-7175-4d24-ab8c-d959096c0d38"
+
 	mux.HandleFunc("POST /api/unbound/settings/search_host_override/", func(w http.ResponseWriter, _ *http.Request) {
 		resp := integration.SearchHostOverrideResponse{
 			Rows: []integration.HostOverrideRow{
 				{
-					UUID: uuid.New().String(),
+					UUID: hostOverrideUUID,
 					HostOverrideFields: integration.HostOverrideFields{
 						Enabled:  "1",
 						Hostname: "test",
@@ -51,6 +53,48 @@ func MockOpnsenseServer() (string, func()) {
 	})
 
 	mux.HandleFunc("POST /api/unbound/settings/del_host_override/", func(w http.ResponseWriter, _ *http.Request) {
+		resp := integration.MutationResponse{Result: "deleted"}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp) //nolint:errcheck
+	})
+
+	mux.HandleFunc("POST /api/unbound/settings/search_host_alias/", func(w http.ResponseWriter, _ *http.Request) {
+		resp := integration.SearchHostAliasResponse{
+			Rows: []integration.HostAliasRow{
+				{
+					UUID: uuid.New().String(),
+					HostAliasFields: integration.HostAliasFields{
+						Enabled:  "1",
+						Host:     hostOverrideUUID,
+						Hostname: "*",
+						Domain:   "",
+					},
+				},
+			},
+			RowCount: 1,
+			Total:    1,
+			Current:  1,
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp) //nolint:errcheck
+	})
+
+	mux.HandleFunc("POST /api/unbound/settings/add_host_alias/", func(w http.ResponseWriter, _ *http.Request) {
+		resp := integration.AddHostOverrideResponse{
+			Result: "saved",
+			UUID:   uuid.New().String(),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp) //nolint:errcheck
+	})
+
+	mux.HandleFunc("POST /api/unbound/settings/set_host_alias/", func(w http.ResponseWriter, _ *http.Request) {
+		resp := integration.MutationResponse{Result: "saved"}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp) //nolint:errcheck
+	})
+
+	mux.HandleFunc("POST /api/unbound/settings/del_host_alias/", func(w http.ResponseWriter, _ *http.Request) {
 		resp := integration.MutationResponse{Result: "deleted"}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(resp) //nolint:errcheck
