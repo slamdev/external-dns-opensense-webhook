@@ -7,7 +7,8 @@ external-dns args:
 - --webhook-provider-url=http://localhost:8888
 - --managed-record-types=A
 - --registry=txt
-- --txt-prefix=%{record_type}-prefix-
+- --txt-wildcard-replacement=wildcard
+- --txt-prefix=extdns-%{record_type}.
 ```
 
 webhook sidecar:

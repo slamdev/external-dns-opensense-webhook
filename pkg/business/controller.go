@@ -72,7 +72,15 @@ func (c *controller) SetRecords(ctx context.Context, request externaldnsapi.SetR
 }
 
 func (c *controller) AdjustRecords(_ context.Context, request externaldnsapi.AdjustRecordsRequestObject) (externaldnsapi.AdjustRecordsResponseObject, error) {
-	return externaldnsapi.AdjustRecords200ApplicationExternalDNSWebhookPlusJSONVersion1Response(*request.Body), nil
+	eps := make([]externaldnsapi.Endpoint, len(*request.Body))
+	// opensense doesn't support storing labels or provider specific properties,
+	// so we need to remove them from the endpoints before returning them to external-dns to avoid unnecessary updates
+	for i := range *request.Body {
+		eps[i] = (*request.Body)[i]
+		eps[i].Labels = nil
+		eps[i].ProviderSpecific = nil
+	}
+	return externaldnsapi.AdjustRecords200ApplicationExternalDNSWebhookPlusJSONVersion1Response(eps), nil
 }
 
 func (c *controller) asExternalDNSEndpoint(endpoint svc.UnboundEndpoint) (externaldnsapi.Endpoint, error) {

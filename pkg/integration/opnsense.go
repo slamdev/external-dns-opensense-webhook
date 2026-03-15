@@ -130,6 +130,9 @@ type SearchHostAliasResponse struct {
 	Current  int            `json:"current"`
 }
 
+const ARecord = "A"
+const TXTRecord = "TXT"
+
 const savedResponse = "saved"
 
 func (c *OpnsenseClient) SearchHostOverrides(ctx context.Context) ([]HostOverrideRow, error) {
