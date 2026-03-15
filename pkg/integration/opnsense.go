@@ -67,8 +67,7 @@ func (c *OpnsenseClient) HealthCheck() health.Check {
 	}
 }
 
-// SearchRequest is the common request body for paginated search endpoints.
-type SearchRequest struct {
+type searchRequest struct {
 	Current  int               `json:"current"`
 	RowCount int               `json:"rowCount"`
 	Sort     map[string]string `json:"sort,omitempty"`
@@ -99,7 +98,7 @@ type HostOverrideFields struct {
 	Description string `json:"description"`
 }
 
-type HostOverrideRequest struct {
+type hostOverrideRequest struct {
 	Host HostOverrideFields `json:"host"`
 }
 
@@ -114,7 +113,7 @@ type MutationResponse struct {
 }
 
 func (c *OpnsenseClient) SearchHostOverrides(ctx context.Context) ([]HostOverrideRow, error) {
-	reqBody := SearchRequest{
+	reqBody := searchRequest{
 		Current:  1,
 		RowCount: -1,
 		Sort:     map[string]string{"domain": "asc", "hostname": "asc"},
@@ -127,15 +126,15 @@ func (c *OpnsenseClient) SearchHostOverrides(ctx context.Context) ([]HostOverrid
 }
 
 func (c *OpnsenseClient) AddHostOverride(ctx context.Context, fields HostOverrideFields) (string, error) {
-	return doAdd(ctx, c, "/api/unbound/settings/add_host_override/", HostOverrideRequest{Host: fields}, "host override", fields)
+	return c.doAdd(ctx, "/api/unbound/settings/add_host_override/", hostOverrideRequest{Host: fields}, "host override")
 }
 
 func (c *OpnsenseClient) SetHostOverride(ctx context.Context, uuid string, fields HostOverrideFields) error {
-	return doSet(ctx, c, "/api/unbound/settings/set_host_override/", uuid, HostOverrideRequest{Host: fields}, "host override", fields)
+	return c.doSet(ctx, "/api/unbound/settings/set_host_override/", uuid, hostOverrideRequest{Host: fields}, "host override")
 }
 
 func (c *OpnsenseClient) DelHostOverride(ctx context.Context, uuid string) error {
-	return doDel(ctx, c, "/api/unbound/settings/del_host_override/", uuid, "host override")
+	return c.doDel(ctx, "/api/unbound/settings/del_host_override/", uuid, "host override")
 }
 
 func (c *OpnsenseClient) Reconfigure(ctx context.Context) error {
@@ -147,7 +146,7 @@ func (c *OpnsenseClient) Reconfigure(ctx context.Context) error {
 	return nil
 }
 
-func doAdd(ctx context.Context, c *OpnsenseClient, path string, reqBody any, label string, fields any) (string, error) {
+func (c *OpnsenseClient) doAdd(ctx context.Context, path string, reqBody any, label string) (string, error) {
 	var resp AddResponse
 	if err := c.doJSON(ctx, http.MethodPost, path, reqBody, &resp); err != nil {
 		return "", fmt.Errorf("failed to add %s: %w", label, err)
@@ -155,11 +154,11 @@ func doAdd(ctx context.Context, c *OpnsenseClient, path string, reqBody any, lab
 	if resp.Result != savedResponse {
 		return "", fmt.Errorf("unexpected result from add %s: %s", label, resp.Result)
 	}
-	slog.InfoContext(ctx, "added "+label, "resource", fields)
+	slog.InfoContext(ctx, "added "+label, "resource", reqBody)
 	return resp.UUID, nil
 }
 
-func doSet(ctx context.Context, c *OpnsenseClient, basePath string, uuid string, reqBody any, label string, fields any) error {
+func (c *OpnsenseClient) doSet(ctx context.Context, basePath string, uuid string, reqBody any, label string) error {
 	var resp MutationResponse
 	if err := c.doJSON(ctx, http.MethodPost, basePath+uuid, reqBody, &resp); err != nil {
 		return fmt.Errorf("failed to set %s %s: %w", label, uuid, err)
@@ -167,11 +166,11 @@ func doSet(ctx context.Context, c *OpnsenseClient, basePath string, uuid string,
 	if resp.Result != savedResponse {
 		return fmt.Errorf("unexpected result from set %s: %s", label, resp.Result)
 	}
-	slog.InfoContext(ctx, "set "+label, "resource", fields)
+	slog.InfoContext(ctx, "set "+label, "resource", reqBody)
 	return nil
 }
 
-func doDel(ctx context.Context, c *OpnsenseClient, basePath string, uuid string, label string) error {
+func (c *OpnsenseClient) doDel(ctx context.Context, basePath string, uuid string, label string) error {
 	var resp MutationResponse
 	if err := c.doJSON(ctx, http.MethodPost, basePath+uuid, struct{}{}, &resp); err != nil {
 		return fmt.Errorf("failed to delete %s %s: %w", label, uuid, err)

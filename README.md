@@ -6,9 +6,7 @@ external-dns args:
 - --provider=webhook
 - --webhook-provider-url=http://localhost:8888
 - --managed-record-types=A
-- --registry=txt
-- --txt-wildcard-replacement=wildcard
-- --txt-prefix=extdns-%{record_type}.
+- --registry=noop
 ```
 
 webhook sidecar:
@@ -17,9 +15,9 @@ webhook sidecar:
 - name: opnsense
   image: ghcr.io/slamdev/external-dns-opensense-webhook:latest
   ports:
-    - name: http
+    - name: http-osn
       containerPort: 8888
-    - name: monitoring
+    - name: monitoring-osn
       containerPort: 8080
   resources:
     requests:
@@ -50,4 +48,4 @@ webhook sidecar:
       port: monitoring
 ```
 
-Unbound record description is used to store external-dns metadata as JSON.
+Unbound record description is used to identify the records' ownership.

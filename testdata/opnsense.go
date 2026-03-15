@@ -21,11 +21,12 @@ func MockOpnsenseServer() (string, func()) {
 				{
 					UUID: hostOverrideUUID,
 					HostOverrideFields: integration.HostOverrideFields{
-						Enabled:  "1",
-						Hostname: "test",
-						Domain:   "example.com",
-						RR:       "A",
-						Server:   "10.0.0.1",
+						Enabled:     "1",
+						Hostname:    "test",
+						Domain:      "example.com",
+						RR:          "A",
+						Server:      "10.0.0.1",
+						Description: "managed by external-dns",
 					},
 				},
 			},
