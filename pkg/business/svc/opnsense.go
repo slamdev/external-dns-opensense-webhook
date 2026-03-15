@@ -82,19 +82,19 @@ func (s *opnsenseService) ApplyChanges(ctx context.Context, toCreate []UnboundEn
 		return err
 	}
 
-	updated, err := s.upsertEndpoints(ctx, toUpdate, state, "update")
+	updated, err := s.upsertEndpoints(ctx, toUpdate, state)
 	if err != nil {
 		return err
 	}
 
-	created, err := s.upsertEndpoints(ctx, toCreate, state, "create")
+	created, err := s.upsertEndpoints(ctx, toCreate, state)
 	if err != nil {
 		return err
 	}
 
 	if deleted || updated || created {
 		if err := s.client.Restart(ctx); err != nil {
-			return fmt.Errorf("failed to restart unbound: %w", err)
+			return fmt.Errorf("restarting unbound: %w", err)
 		}
 	}
 
@@ -117,7 +117,7 @@ func (s *opnsenseService) deleteEndpoints(ctx context.Context, endpoints []Unbou
 				continue
 			}
 			if err := s.client.DelHostAlias(ctx, existingAlias.UUID); err != nil {
-				return false, fmt.Errorf("failed to delete wildcard alias %s: %w", ep.DNSName, err)
+				return false, fmt.Errorf("deleting wildcard alias %s: %w", ep.DNSName, err)
 			}
 			changed = true
 			continue
@@ -129,7 +129,7 @@ func (s *opnsenseService) deleteEndpoints(ctx context.Context, endpoints []Unbou
 			continue
 		}
 		if err := s.client.DelHostOverride(ctx, existingHost.UUID); err != nil {
-			return false, fmt.Errorf("failed to delete %s: %w", ep.DNSName, err)
+			return false, fmt.Errorf("deleting host override %s: %w", ep.DNSName, err)
 		}
 		changed = true
 	}
@@ -176,7 +176,7 @@ func (s *opnsenseService) fetchApplyState(ctx context.Context) (*applyState, err
 	}, nil
 }
 
-func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []UnboundEndpoint, state *applyState, verb string) (bool, error) {
+func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []UnboundEndpoint, state *applyState) (bool, error) {
 	changed := false
 	for _, ep := range endpoints {
 		if isWildcard(ep.DNSName) {
@@ -189,7 +189,7 @@ func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []Unbou
 		}
 		fields, err := endpointToHostFields(ep)
 		if err != nil {
-			return false, fmt.Errorf("failed to convert endpoint %+v to host fields: %w", ep, err)
+			return false, fmt.Errorf("converting endpoint %+v to host fields: %w", ep, err)
 		}
 		key := dnsKey(ep.DNSName, ep.RecordType)
 		if existingHost, ok := state.uuidMap[key]; ok {
@@ -198,11 +198,11 @@ func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []Unbou
 				continue
 			}
 			if err := s.client.SetHostOverride(ctx, existingHost.UUID, fields); err != nil {
-				return false, fmt.Errorf("failed to %s (set) %s: %w", verb, ep.DNSName, err)
+				return false, fmt.Errorf("setting host override %s: %w", ep.DNSName, err)
 			}
 		} else {
 			if _, err := s.client.AddHostOverride(ctx, fields); err != nil {
-				return false, fmt.Errorf("failed to %s (add) %s: %w", verb, ep.DNSName, err)
+				return false, fmt.Errorf("adding host override %s: %w", ep.DNSName, err)
 			}
 		}
 		changed = true
@@ -220,7 +220,7 @@ func isTXTDataOnlyChange(newHost integration.HostOverrideFields, existingHost in
 func endpointToHostFields(endpoint UnboundEndpoint) (integration.HostOverrideFields, error) {
 	hostname, domain, err := splitDNSName(endpoint.DNSName)
 	if err != nil {
-		return integration.HostOverrideFields{}, fmt.Errorf("failed to split dns name %+v: %w", endpoint.DNSName, err)
+		return integration.HostOverrideFields{}, fmt.Errorf("splitting dns name %+v: %w", endpoint.DNSName, err)
 	}
 
 	if len(endpoint.Targets) != 1 {
@@ -249,7 +249,7 @@ func endpointToHostFields(endpoint UnboundEndpoint) (integration.HostOverrideFie
 func hostRowToEndpoint(row integration.HostOverrideRow) (UnboundEndpoint, error) {
 	dnsName, err := buildDNSName(row.Hostname, row.Domain)
 	if err != nil {
-		return UnboundEndpoint{}, fmt.Errorf("failed to build dns name from row %+v: %w", row, err)
+		return UnboundEndpoint{}, fmt.Errorf("building dns name from row %+v: %w", row, err)
 	}
 
 	recordType := row.RR
@@ -287,19 +287,16 @@ func buildDNSName(host, domain string) (string, error) {
 	if strings.Contains(host, ".") {
 		return "", fmt.Errorf("host can have only one part, got %+v", strings.Split(host, "."))
 	}
-	var name string
 	if host != "" {
-		name = strings.Join([]string{host, domain}, ".")
-	} else {
-		name = domain
+		return host + "." + domain, nil
 	}
-	return name, nil
+	return domain, nil
 }
 
 func aliasRowToEndpoint(parentRow integration.HostOverrideRow) (UnboundEndpoint, error) {
 	parentDNS, err := buildDNSName(parentRow.Hostname, parentRow.Domain)
 	if err != nil {
-		return UnboundEndpoint{}, fmt.Errorf("failed to build parent dns name: %w", err)
+		return UnboundEndpoint{}, fmt.Errorf("building parent dns name: %w", err)
 	}
 
 	return UnboundEndpoint{
@@ -332,11 +329,11 @@ func (s *opnsenseService) applyWildcardAlias(ctx context.Context, ep UnboundEndp
 	fields := endpointToAliasFields(parentRow.UUID)
 	if existingAlias, ok := state.aliasByDNSKey[aliasKey]; ok {
 		if err := s.client.SetHostAlias(ctx, existingAlias.UUID, fields); err != nil {
-			return false, fmt.Errorf("failed to update wildcard alias %s: %w", ep.DNSName, err)
+			return false, fmt.Errorf("updating wildcard alias %s: %w", ep.DNSName, err)
 		}
 	} else {
 		if _, err := s.client.AddHostAlias(ctx, fields); err != nil {
-			return false, fmt.Errorf("failed to create wildcard alias %s: %w", ep.DNSName, err)
+			return false, fmt.Errorf("creating wildcard alias %s: %w", ep.DNSName, err)
 		}
 	}
 

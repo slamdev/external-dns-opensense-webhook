@@ -244,32 +244,32 @@ func doDel(ctx context.Context, c *OpnsenseClient, basePath string, uuid string,
 func (c *OpnsenseClient) doJSON(ctx context.Context, method string, path string, reqBody any, respBody any) error {
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
-		return fmt.Errorf("failed to marshal request body: %w", err)
+		return fmt.Errorf("failed to marshal request body for %s: %w", path, err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return fmt.Errorf("failed to create request for %s: %w", path, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req) //nolint:gosec
 	if err != nil {
-		return fmt.Errorf("failed to perform request: %w", err)
+		return fmt.Errorf("failed to perform request to %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("failed to read response body: %w", err)
+		return fmt.Errorf("failed to read response body from %s: %w", path, err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("unexpected status code %d: %s", resp.StatusCode, string(respBytes))
+		return fmt.Errorf("unexpected status code %d from %s: %s", resp.StatusCode, path, string(respBytes))
 	}
 
 	if err := json.Unmarshal(respBytes, respBody); err != nil {
-		return fmt.Errorf("failed to unmarshal response body: %w", err)
+		return fmt.Errorf("failed to unmarshal response body from %s: %w", path, err)
 	}
 
 	return nil
