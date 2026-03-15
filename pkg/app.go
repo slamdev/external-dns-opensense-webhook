@@ -52,7 +52,7 @@ func NewApp() (App, error) {
 
 	app.configureHealthChecker()
 
-	opnsenseSvc := svc.NewOpnsenseService(app.opnsenseClient, app.config.DryRun)
+	opnsenseSvc := svc.NewOpnsenseService(app.opnsenseClient, app.config.DryRun, app.config.OwnershipKey)
 
 	webhookController := business.NewController(opnsenseSvc)
 	webhookMux := http.NewServeMux()

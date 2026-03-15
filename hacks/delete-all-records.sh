@@ -105,10 +105,10 @@ main() {
   delete_all_overrides || exit_code=1
 
   echo ""
-  echo "Restarting Unbound..."
-  local restart_result
-  restart_result=$(api_post "/api/unbound/service/restart")
-  echo "Restart result: ${restart_result}"
+  echo "Reconfiguring Unbound..."
+  local reconfigure_result
+  reconfigure_result=$(api_post "/api/unbound/service/reconfigure")
+  echo "Reconfigure result: ${reconfigure_result}"
 
   if [[ "$exit_code" -ne 0 ]]; then
     echo "WARNING: Some deletions failed. Check output above."

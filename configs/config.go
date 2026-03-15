@@ -31,7 +31,8 @@ type Config struct {
 		APISecret string `json:"-"` //nolint:gosec
 		Insecure  bool
 	}
-	DryRun bool
+	DryRun       bool
+	OwnershipKey string
 }
 
 type URL url.URL

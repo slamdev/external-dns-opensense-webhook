@@ -16,3 +16,4 @@ opnsense:
   apiKey: key
   apiSecret: secret
 dryRun: true
+ownershipKey: managed by external-dns

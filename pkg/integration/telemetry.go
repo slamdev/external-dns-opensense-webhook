@@ -271,7 +271,7 @@ var telemetryURLPathPatterns = map[*regexp.Regexp]string{
 var telemetryURLPathExactMatches = []string{
 	"/api/unbound/settings/search_host_override/",
 	"/api/unbound/settings/add_host_override/",
-	"/api/unbound/service/restart",
+	"/api/unbound/service/reconfigure",
 	"/api/core/system/status",
 }
 

@@ -138,12 +138,12 @@ func (c *OpnsenseClient) DelHostOverride(ctx context.Context, uuid string) error
 	return doDel(ctx, c, "/api/unbound/settings/del_host_override/", uuid, "host override")
 }
 
-func (c *OpnsenseClient) Restart(ctx context.Context) error {
+func (c *OpnsenseClient) Reconfigure(ctx context.Context) error {
 	var resp json.RawMessage
-	if err := c.doJSON(ctx, http.MethodPost, "/api/unbound/service/restart", struct{}{}, &resp); err != nil {
-		return fmt.Errorf("failed to restart unbound service: %w", err)
+	if err := c.doJSON(ctx, http.MethodPost, "/api/unbound/service/reconfigure", struct{}{}, &resp); err != nil {
+		return fmt.Errorf("failed to reconfigure unbound service: %w", err)
 	}
-	slog.InfoContext(ctx, "restarted unbound service")
+	slog.InfoContext(ctx, "reconfigured unbound service")
 	return nil
 }
 

@@ -58,7 +58,7 @@ func MockOpnsenseServer() (string, func()) {
 		json.NewEncoder(w).Encode(resp) //nolint:errcheck
 	})
 
-	mux.HandleFunc("POST /api/unbound/service/restart", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /api/unbound/service/reconfigure", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]string{"status": "ok"}) //nolint:errcheck
 	})

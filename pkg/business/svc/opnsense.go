@@ -10,8 +10,9 @@ import (
 )
 
 type opnsenseService struct {
-	client *integration.OpnsenseClient
-	dryRun bool
+	client       *integration.OpnsenseClient
+	dryRun       bool
+	ownershipKey string
 }
 
 type OpnsenseService interface {
@@ -19,10 +20,11 @@ type OpnsenseService interface {
 	ApplyChanges(ctx context.Context, toCreate []UnboundEndpoint, toUpdate []UnboundEndpoint, toDelete []UnboundEndpoint) error
 }
 
-func NewOpnsenseService(client *integration.OpnsenseClient, dryRun bool) OpnsenseService {
+func NewOpnsenseService(client *integration.OpnsenseClient, dryRun bool, ownershipKey string) OpnsenseService {
 	return &opnsenseService{
-		client: client,
-		dryRun: dryRun,
+		client:       client,
+		dryRun:       dryRun,
+		ownershipKey: ownershipKey,
 	}
 }
 
@@ -31,7 +33,10 @@ func (s *opnsenseService) ListEndpoints(ctx context.Context) ([]UnboundEndpoint,
 	if err != nil {
 		return nil, fmt.Errorf("listing host overrides: %w", err)
 	}
-	endpoints, err := integration.MapSliceErr(rows, hostRowToEndpoint)
+	ownedRows := integration.FilterSlice(rows, func(row integration.HostOverrideRow) bool {
+		return row.Description == s.ownershipKey
+	})
+	endpoints, err := integration.MapSliceErr(ownedRows, hostRowToEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("converting host rows to endpoints: %w", err)
 	}
@@ -75,8 +80,8 @@ func (s *opnsenseService) ApplyChanges(ctx context.Context, toCreate []UnboundEn
 	}
 
 	if deleted || updated || created {
-		if err := s.client.Restart(ctx); err != nil {
-			return fmt.Errorf("restarting unbound: %w", err)
+		if err := s.client.Reconfigure(ctx); err != nil {
+			return fmt.Errorf("reconfiguring unbound: %w", err)
 		}
 	}
 
@@ -110,9 +115,12 @@ func (s *opnsenseService) fetchApplyState(ctx context.Context) (*applyState, err
 		return nil, fmt.Errorf("fetching host overrides: %w", err)
 	}
 
-	// Build a lookup map: "hostname.domain:recordType" -> row
+	// Build a lookup map: "hostname.domain:recordType" -> row (only for owned hosts)
 	uuidMap := make(map[string]integration.HostOverrideRow)
 	for _, row := range existingRows {
+		if row.Description != s.ownershipKey {
+			continue
+		}
 		dns, err := buildDNSName(row.Hostname, row.Domain)
 		if err != nil {
 			slog.WarnContext(ctx, "skipping host override with invalid dns name", "uuid", row.UUID, "hostname", row.Hostname, "domain", row.Domain, "err", err)
@@ -129,7 +137,7 @@ func (s *opnsenseService) fetchApplyState(ctx context.Context) (*applyState, err
 func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []UnboundEndpoint, state *applyState) (bool, error) {
 	changed := false
 	for _, ep := range endpoints {
-		fields, err := endpointToHostFields(ep)
+		fields, err := endpointToHostFields(ep, s.ownershipKey)
 		if err != nil {
 			return false, fmt.Errorf("converting endpoint %+v to host fields: %w", ep, err)
 		}
@@ -148,7 +156,7 @@ func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []Unbou
 	return changed, nil
 }
 
-func endpointToHostFields(endpoint UnboundEndpoint) (integration.HostOverrideFields, error) {
+func endpointToHostFields(endpoint UnboundEndpoint, ownershipKey string) (integration.HostOverrideFields, error) {
 	hostname, domain, err := splitDNSName(endpoint.DNSName)
 	if err != nil {
 		return integration.HostOverrideFields{}, fmt.Errorf("splitting dns name %+v: %w", endpoint.DNSName, err)
@@ -159,10 +167,11 @@ func endpointToHostFields(endpoint UnboundEndpoint) (integration.HostOverrideFie
 	}
 
 	fields := integration.HostOverrideFields{
-		Enabled:  "1",
-		Hostname: hostname,
-		Domain:   domain,
-		RR:       endpoint.RecordType,
+		Enabled:     "1",
+		Hostname:    hostname,
+		Domain:      domain,
+		RR:          endpoint.RecordType,
+		Description: ownershipKey,
 	}
 
 	switch endpoint.RecordType {
