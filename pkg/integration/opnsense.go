@@ -59,6 +59,7 @@ func (c *OpnsenseClient) HealthCheck() health.Check {
 				return fmt.Errorf("failed to perform health check: %w", err)
 			}
 			defer resp.Body.Close()
+			_, _ = io.Copy(io.Discard, resp.Body) //nolint:errcheck
 			if resp.StatusCode != http.StatusOK {
 				return fmt.Errorf("health check returned status %d", resp.StatusCode)
 			}
@@ -218,7 +219,7 @@ func doAdd[Req any, Fields any](ctx context.Context, c *OpnsenseClient, path str
 
 func doSet[Req any, Fields any](ctx context.Context, c *OpnsenseClient, basePath string, uuid string, reqBody Req, label string, fields Fields) error {
 	var resp MutationResponse
-	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("%s%s", basePath, uuid), reqBody, &resp); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, basePath+uuid, reqBody, &resp); err != nil {
 		return fmt.Errorf("failed to set %s %s: %w", label, uuid, err)
 	}
 	if resp.Result != savedResponse {
@@ -230,7 +231,7 @@ func doSet[Req any, Fields any](ctx context.Context, c *OpnsenseClient, basePath
 
 func doDel(ctx context.Context, c *OpnsenseClient, basePath string, uuid string, label string) error {
 	var resp MutationResponse
-	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("%s%s", basePath, uuid), struct{}{}, &resp); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, basePath+uuid, struct{}{}, &resp); err != nil {
 		return fmt.Errorf("failed to delete %s %s: %w", label, uuid, err)
 	}
 	if resp.Result != deletedResponse {

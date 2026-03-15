@@ -144,6 +144,7 @@ func (s *opnsenseService) fetchApplyState(ctx context.Context) (*applyState, err
 	for _, row := range existingRows {
 		dns, err := buildDNSName(row.Hostname, row.Domain)
 		if err != nil {
+			slog.WarnContext(ctx, "skipping host override with invalid dns name", "uuid", row.UUID, "hostname", row.Hostname, "domain", row.Domain, "err", err)
 			continue
 		}
 		uuidMap[dnsKey(dns, row.RR)] = row
@@ -158,6 +159,7 @@ func (s *opnsenseService) fetchApplyState(ctx context.Context) (*applyState, err
 	for _, match := range matchWildcardAliases(ctx, existingAliases, hostByUUID) {
 		parentDNS, err := buildDNSName(match.parent.Hostname, match.parent.Domain)
 		if err != nil {
+			slog.WarnContext(ctx, "skipping alias with invalid parent dns name", "aliasUuid", match.alias.UUID, "hostname", match.parent.Hostname, "domain", match.parent.Domain, "err", err)
 			continue
 		}
 		aliasByDNSKey[dnsKey("*."+parentDNS, integration.ARecord)] = match.alias
@@ -173,7 +175,7 @@ func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []Unbou
 	changed := false
 	for _, ep := range endpoints {
 		if isWildcard(ep.DNSName) {
-			c, err := s.applyWildcardAlias(ctx, ep, state.uuidMap, state.aliasByDNSKey)
+			c, err := s.applyWildcardAlias(ctx, ep, state)
 			if err != nil {
 				return false, err
 			}
@@ -186,8 +188,8 @@ func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []Unbou
 		}
 		key := dnsKey(ep.DNSName, ep.RecordType)
 		if existingHost, ok := state.uuidMap[key]; ok {
-			if shouldSkipOverride(fields, existingHost) {
-				slog.InfoContext(ctx, "skipping the change of existing host", "existingHost", existingHost, "newHost", fields)
+			if isTXTDataOnlyChange(fields, existingHost) {
+				slog.InfoContext(ctx, "skipping TXT data-only change", "existingHost", existingHost, "newHost", fields)
 				continue
 			}
 			if err := s.client.SetHostOverride(ctx, existingHost.UUID, fields); err != nil {
@@ -203,10 +205,10 @@ func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []Unbou
 	return changed, nil
 }
 
-// shouldSkipOverride determines whether an existing host override should NOT be updated.
-// TXT records are skipped when only the TXT data changed, because multiple
-// k8s resources pointing to the same host cause random TXT data changes.
-func shouldSkipOverride(newHost integration.HostOverrideFields, existingHost integration.HostOverrideRow) bool {
+// isTXTDataOnlyChange returns true when the only difference is in the TXT data field.
+// Multiple k8s resources pointing to the same host cause random TXT data changes,
+// so these updates are intentionally skipped.
+func isTXTDataOnlyChange(newHost integration.HostOverrideFields, existingHost integration.HostOverrideRow) bool {
 	return newHost.RR == integration.TXTRecord && newHost.TXTData != existingHost.TXTData
 }
 
@@ -265,7 +267,11 @@ func hostRowToEndpoint(row integration.HostOverrideRow) (UnboundEndpoint, error)
 }
 
 func explodeHostName(hostName string) (string, string, error) {
-	if strings.Count(hostName, ".") == 1 {
+	dotCount := strings.Count(hostName, ".")
+	if dotCount == 0 {
+		return "", "", fmt.Errorf("hostname must contain at least one dot, got %q", hostName)
+	}
+	if dotCount == 1 {
 		return "", hostName, nil
 	}
 	parts := strings.SplitN(hostName, ".", 2)
@@ -273,7 +279,7 @@ func explodeHostName(hostName string) (string, string, error) {
 }
 
 func buildDNSName(host, domain string) (string, error) {
-	if strings.Count(host, ".") != 0 {
+	if strings.Contains(host, ".") {
 		return "", fmt.Errorf("host can have only one part, got %+v", strings.Split(host, "."))
 	}
 	var name string
@@ -298,7 +304,7 @@ func aliasRowToEndpoint(parentRow integration.HostOverrideRow) (UnboundEndpoint,
 	}, nil
 }
 
-func (s *opnsenseService) applyWildcardAlias(ctx context.Context, ep UnboundEndpoint, uuidMap map[string]integration.HostOverrideRow, aliasByDNSKey map[string]integration.HostAliasRow) (bool, error) {
+func (s *opnsenseService) applyWildcardAlias(ctx context.Context, ep UnboundEndpoint, state *applyState) (bool, error) {
 	if ep.RecordType != integration.ARecord {
 		slog.WarnContext(ctx, "wildcard aliases only support A records, skipping", "dnsName", ep.DNSName, "type", ep.RecordType)
 		return false, nil
@@ -306,7 +312,7 @@ func (s *opnsenseService) applyWildcardAlias(ctx context.Context, ep UnboundEndp
 
 	parentDNS := wildcardParentDNSName(ep.DNSName)
 	parentKey := dnsKey(parentDNS, integration.ARecord)
-	parentRow, ok := uuidMap[parentKey]
+	parentRow, ok := state.uuidMap[parentKey]
 	if !ok {
 		slog.WarnContext(ctx, "parent host override not found for wildcard, skipping", "dnsName", ep.DNSName, "parentDNS", parentDNS)
 		return false, nil
@@ -319,7 +325,7 @@ func (s *opnsenseService) applyWildcardAlias(ctx context.Context, ep UnboundEndp
 
 	aliasKey := dnsKey(ep.DNSName, integration.ARecord)
 	fields := endpointToAliasFields(parentRow.UUID)
-	if existingAlias, ok := aliasByDNSKey[aliasKey]; ok {
+	if existingAlias, ok := state.aliasByDNSKey[aliasKey]; ok {
 		if err := s.client.SetHostAlias(ctx, existingAlias.UUID, fields); err != nil {
 			return false, fmt.Errorf("failed to update wildcard alias %s: %w", ep.DNSName, err)
 		}
