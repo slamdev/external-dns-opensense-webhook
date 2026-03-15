@@ -1,0 +1,18 @@
+http:
+  port: 8888
+actuator:
+  port: 8080
+telemetry:
+  logs:
+    level: INFO
+    format: text
+  metrics:
+    output: noop
+  traces:
+    output: noop
+opnsense:
+  url: http://localhost
+  insecure: true
+  apiKey: key
+  apiSecret: secret
+dryRun: true
