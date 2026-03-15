@@ -9,10 +9,7 @@ type rndEndpointOpt func(endpoint *externaldnsapi.Endpoint)
 
 func RndEndpoint(opts ...rndEndpointOpt) externaldnsapi.Endpoint {
 	endpoint := externaldnsapi.Endpoint{
-		DnsName: integration.ToPointer(RndName() + "." + RndName() + ".com"),
-		Labels: map[string]string{
-			"env": "test",
-		},
+		DnsName:    integration.ToPointer(RndName() + "." + RndName() + ".com"),
 		Targets:    integration.ToPointer([]string{"1.1.1.1"}),
 		RecordType: integration.ToPointer("A"),
 	}

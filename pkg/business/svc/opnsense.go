@@ -30,38 +30,27 @@ func NewOpnsenseService(client *integration.OpnsenseClient, dryRun bool) Opnsens
 func (s *opnsenseService) ListEndpoints(ctx context.Context) ([]UnboundEndpoint, error) {
 	rows, err := s.client.SearchHostOverrides(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to search host overrides; %w", err)
+		return nil, fmt.Errorf("failed to search host overrides: %w", err)
 	}
-	endpoints, err := integration.MapSliceErr(rows, s.hostRowToEndpoint)
+	endpoints, err := integration.MapSliceErr(rows, hostRowToEndpoint)
 	if err != nil {
-		return nil, fmt.Errorf("failed to map host rows to endpoints; %w", err)
+		return nil, fmt.Errorf("failed to map host rows to endpoints: %w", err)
 	}
 
 	aliasRows, err := s.client.SearchHostAliases(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to search host aliases; %w", err)
+		return nil, fmt.Errorf("failed to search host aliases: %w", err)
 	}
 
-	hostByUUID := make(map[string]integration.HostOverrideRow, len(rows))
-	for _, row := range rows {
-		hostByUUID[row.UUID] = row
-	}
+	hostByUUID := buildHostByUUID(rows)
 
-	for _, aliasRow := range aliasRows {
-		if aliasRow.Hostname != "*" {
+	for _, match := range matchWildcardAliases(ctx, aliasRows, hostByUUID) {
+		if match.parent.RR != integration.ARecord {
 			continue
 		}
-		parentRow, ok := hostByUUID[aliasRow.Host]
-		if !ok {
-			slog.WarnContext(ctx, "alias parent host not found", "aliasUuid", aliasRow.UUID, "parentUuid", aliasRow.Host)
-			continue
-		}
-		if parentRow.RR != integration.ARecord {
-			continue
-		}
-		ep, err := s.aliasRowToEndpoint(parentRow)
+		ep, err := aliasRowToEndpoint(match.parent)
 		if err != nil {
-			slog.WarnContext(ctx, "failed to convert alias to endpoint", "alias", aliasRow, "err", err)
+			slog.WarnContext(ctx, "failed to convert alias to endpoint", "alias", match.alias, "err", err)
 			continue
 		}
 		endpoints = append(endpoints, ep)
@@ -86,162 +75,142 @@ func (s *opnsenseService) ApplyChanges(ctx context.Context, toCreate []UnboundEn
 
 	existingRows, err := s.client.SearchHostOverrides(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to search host overrides; %w", err)
+		return fmt.Errorf("failed to search host overrides: %w", err)
 	}
+
+	hostByUUID := buildHostByUUID(existingRows)
 
 	// Build a lookup map: "hostname.domain:recordType" -> row
 	uuidMap := make(map[string]integration.HostOverrideRow)
-	hostByUUID := make(map[string]integration.HostOverrideRow, len(existingRows))
 	for _, row := range existingRows {
-		hostByUUID[row.UUID] = row
-		dns, err := s.buildDNSName(row.Hostname, row.Domain)
+		dns, err := buildDNSName(row.Hostname, row.Domain)
 		if err != nil {
 			continue
 		}
-		key := dns + ":" + row.RR
-		uuidMap[key] = row
+		uuidMap[dnsKey(dns, row.RR)] = row
 	}
 
 	// Build alias lookup: "*.parent.domain:A" -> alias row
 	existingAliases, err := s.client.SearchHostAliases(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to search host aliases; %w", err)
+		return fmt.Errorf("failed to search host aliases: %w", err)
 	}
 	aliasByDNSKey := make(map[string]integration.HostAliasRow)
-	for _, aliasRow := range existingAliases {
-		if aliasRow.Hostname != "*" {
-			continue
-		}
-		parentRow, ok := hostByUUID[aliasRow.Host]
-		if !ok {
-			continue
-		}
-		parentDNS, err := s.buildDNSName(parentRow.Hostname, parentRow.Domain)
+	for _, match := range matchWildcardAliases(ctx, existingAliases, hostByUUID) {
+		parentDNS, err := buildDNSName(match.parent.Hostname, match.parent.Domain)
 		if err != nil {
 			continue
 		}
-		aliasByDNSKey["*."+parentDNS+":A"] = aliasRow
+		aliasByDNSKey[dnsKey("*."+parentDNS, integration.ARecord)] = match.alias
 	}
 
 	requiresRestart := false
 
 	for _, ep := range toDelete {
 		if isWildcard(ep.DNSName) {
-			key := ep.DNSName + ":" + ep.RecordType
+			key := dnsKey(ep.DNSName, ep.RecordType)
 			existingAlias, ok := aliasByDNSKey[key]
 			if !ok {
 				slog.WarnContext(ctx, "wildcard alias to delete not found", "dnsName", ep.DNSName, "type", ep.RecordType)
 				continue
 			}
 			if err := s.client.DelHostAlias(ctx, existingAlias.UUID); err != nil {
-				return fmt.Errorf("failed to delete wildcard alias %s; %w", ep.DNSName, err)
+				return fmt.Errorf("failed to delete wildcard alias %s: %w", ep.DNSName, err)
 			}
 			requiresRestart = true
 			continue
 		}
-		key := ep.DNSName + ":" + ep.RecordType
+		key := dnsKey(ep.DNSName, ep.RecordType)
 		existingHost, ok := uuidMap[key]
 		if !ok {
 			slog.WarnContext(ctx, "record to delete not found", "dnsName", ep.DNSName, "type", ep.RecordType)
 			continue
 		}
 		if err := s.client.DelHostOverride(ctx, existingHost.UUID); err != nil {
-			return fmt.Errorf("failed to delete %s; %w", ep.DNSName, err)
+			return fmt.Errorf("failed to delete %s: %w", ep.DNSName, err)
 		}
 		requiresRestart = true
 	}
 
-	for _, ep := range toUpdate {
-		if isWildcard(ep.DNSName) {
-			changed, err := s.applyWildcardAlias(ctx, ep, uuidMap, aliasByDNSKey)
-			if err != nil {
-				return err
-			}
-			if changed {
-				requiresRestart = true
-			}
-			continue
-		}
-		fields, err := s.endpointToHostFields(ep)
-		if err != nil {
-			return fmt.Errorf("failed to convert endpoint %+v to host fields; %w", ep, err)
-		}
-		key := ep.DNSName + ":" + ep.RecordType
-		if existingHost, ok := uuidMap[key]; ok {
-			if !s.shouldOverride(fields, existingHost) {
-				slog.InfoContext(ctx, "skipping the change of existing host", "existingHost", existingHost, "newHost", fields)
-				continue
-			}
-			if err := s.client.SetHostOverride(ctx, existingHost.UUID, fields); err != nil {
-				return fmt.Errorf("failed to update %s; %w", ep.DNSName, err)
-			}
-		} else {
-			if _, err := s.client.AddHostOverride(ctx, fields); err != nil {
-				return fmt.Errorf("failed to add (via update) %s; %w", ep.DNSName, err)
-			}
-		}
+	changed, err := s.upsertEndpoints(ctx, toUpdate, uuidMap, aliasByDNSKey, "update")
+	if err != nil {
+		return err
+	}
+	if changed {
 		requiresRestart = true
 	}
 
-	for _, ep := range toCreate {
-		if isWildcard(ep.DNSName) {
-			changed, err := s.applyWildcardAlias(ctx, ep, uuidMap, aliasByDNSKey)
-			if err != nil {
-				return err
-			}
-			if changed {
-				requiresRestart = true
-			}
-			continue
-		}
-		fields, err := s.endpointToHostFields(ep)
-		if err != nil {
-			return fmt.Errorf("failed to convert endpoint %+v to host fields; %w", ep, err)
-		}
-		key := ep.DNSName + ":" + ep.RecordType
-		if existingHost, ok := uuidMap[key]; ok {
-			if !s.shouldOverride(fields, existingHost) {
-				slog.InfoContext(ctx, "skipping the change of existing host", "existingHost", existingHost, "newHost", fields)
-				continue
-			}
-			if err := s.client.SetHostOverride(ctx, existingHost.UUID, fields); err != nil {
-				return fmt.Errorf("failed to update existing %s; %w", ep.DNSName, err)
-			}
-		} else {
-			if _, err := s.client.AddHostOverride(ctx, fields); err != nil {
-				return fmt.Errorf("failed to create %s; %w", ep.DNSName, err)
-			}
-		}
+	changed, err = s.upsertEndpoints(ctx, toCreate, uuidMap, aliasByDNSKey, "create")
+	if err != nil {
+		return err
+	}
+	if changed {
 		requiresRestart = true
 	}
 
 	if requiresRestart {
 		if err := s.client.Restart(ctx); err != nil {
-			return fmt.Errorf("failed to restart unbound; %w", err)
+			return fmt.Errorf("failed to restart unbound: %w", err)
 		}
 	}
 
 	return nil
 }
 
-func (s *opnsenseService) shouldOverride(newHost integration.HostOverrideFields, existingHost integration.HostOverrideRow) bool {
-	// we should not override host when only txt data is changed
-	// cause when multiple k8s resources are pointing to the same host, txt data contains a ref to the random resource
-	// so the field is randomly marked as "changed"
+func (s *opnsenseService) upsertEndpoints(ctx context.Context, endpoints []UnboundEndpoint, uuidMap map[string]integration.HostOverrideRow, aliasByDNSKey map[string]integration.HostAliasRow, verb string) (bool, error) {
+	changed := false
+	for _, ep := range endpoints {
+		if isWildcard(ep.DNSName) {
+			c, err := s.applyWildcardAlias(ctx, ep, uuidMap, aliasByDNSKey)
+			if err != nil {
+				return false, err
+			}
+			if c {
+				changed = true
+			}
+			continue
+		}
+		fields, err := endpointToHostFields(ep)
+		if err != nil {
+			return false, fmt.Errorf("failed to convert endpoint %+v to host fields: %w", ep, err)
+		}
+		key := dnsKey(ep.DNSName, ep.RecordType)
+		if existingHost, ok := uuidMap[key]; ok {
+			if !shouldOverride(fields, existingHost) {
+				slog.InfoContext(ctx, "skipping the change of existing host", "existingHost", existingHost, "newHost", fields)
+				continue
+			}
+			if err := s.client.SetHostOverride(ctx, existingHost.UUID, fields); err != nil {
+				return false, fmt.Errorf("failed to %s (set) %s: %w", verb, ep.DNSName, err)
+			}
+		} else {
+			if _, err := s.client.AddHostOverride(ctx, fields); err != nil {
+				return false, fmt.Errorf("failed to %s (add) %s: %w", verb, ep.DNSName, err)
+			}
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+// shouldOverride determines whether an existing host override should be updated.
+// TXT records are not overridden when only the TXT data changed, because multiple
+// k8s resources pointing to the same host cause random TXT data changes.
+func shouldOverride(newHost integration.HostOverrideFields, existingHost integration.HostOverrideRow) bool {
 	if newHost.RR == integration.TXTRecord && newHost.TXTData != existingHost.TXTData {
 		return false
 	}
 	return true
 }
 
-func (s *opnsenseService) endpointToHostFields(endpoint UnboundEndpoint) (integration.HostOverrideFields, error) {
+func endpointToHostFields(endpoint UnboundEndpoint) (integration.HostOverrideFields, error) {
 	if !slices.Contains([]string{integration.ARecord, integration.TXTRecord}, endpoint.RecordType) {
 		return integration.HostOverrideFields{}, fmt.Errorf("only A and TXT record types are supported, got %+v", endpoint.RecordType)
 	}
 
-	hostname, domain, err := s.explodeHostName(endpoint.DNSName)
+	hostname, domain, err := explodeHostName(endpoint.DNSName)
 	if err != nil {
-		return integration.HostOverrideFields{}, fmt.Errorf("failed to explode dns name %+v; %w", endpoint.DNSName, err)
+		return integration.HostOverrideFields{}, fmt.Errorf("failed to explode dns name %+v: %w", endpoint.DNSName, err)
 	}
 
 	if len(endpoint.Targets) != 1 {
@@ -259,20 +228,18 @@ func (s *opnsenseService) endpointToHostFields(endpoint UnboundEndpoint) (integr
 	case integration.ARecord:
 		fields.Server = endpoint.Targets[0]
 	case integration.TXTRecord:
-		if len(endpoint.Targets) > 0 {
-			fields.TXTData = endpoint.Targets[0]
-		}
+		fields.TXTData = endpoint.Targets[0]
 	default:
-		// unreachable: validated above
+		return integration.HostOverrideFields{}, fmt.Errorf("unsupported record type %+v", endpoint.RecordType)
 	}
 
 	return fields, nil
 }
 
-func (s *opnsenseService) hostRowToEndpoint(row integration.HostOverrideRow) (UnboundEndpoint, error) {
-	dnsName, err := s.buildDNSName(row.Hostname, row.Domain)
+func hostRowToEndpoint(row integration.HostOverrideRow) (UnboundEndpoint, error) {
+	dnsName, err := buildDNSName(row.Hostname, row.Domain)
 	if err != nil {
-		return UnboundEndpoint{}, fmt.Errorf("failed to build dns name from row %+v; %w", row, err)
+		return UnboundEndpoint{}, fmt.Errorf("failed to build dns name from row %+v: %w", row, err)
 	}
 
 	recordType := row.RR
@@ -294,7 +261,7 @@ func (s *opnsenseService) hostRowToEndpoint(row integration.HostOverrideRow) (Un
 	}, nil
 }
 
-func (s *opnsenseService) explodeHostName(hostName string) (string, string, error) {
+func explodeHostName(hostName string) (string, string, error) {
 	if strings.Count(hostName, ".") == 1 {
 		return "", hostName, nil
 	}
@@ -305,7 +272,7 @@ func (s *opnsenseService) explodeHostName(hostName string) (string, string, erro
 	return parts[0], parts[1], nil
 }
 
-func (s *opnsenseService) buildDNSName(host, domain string) (string, error) {
+func buildDNSName(host, domain string) (string, error) {
 	if strings.Count(host, ".") != 0 {
 		return "", fmt.Errorf("host can have only one part, got %+v", strings.Split(host, "."))
 	}
@@ -318,26 +285,10 @@ func (s *opnsenseService) buildDNSName(host, domain string) (string, error) {
 	return name, nil
 }
 
-type UnboundEndpoint struct {
-	DNSName          string            `json:"dnsName"`
-	Targets          []string          `json:"targets,omitempty"`
-	Labels           map[string]string `json:"labels,omitempty"`
-	RecordType       string            `json:"recordType"`
-	ProviderSpecific map[string]string `json:"providerSpecific,omitempty"`
-}
-
-func isWildcard(dnsName string) bool {
-	return strings.HasPrefix(dnsName, "*.")
-}
-
-func wildcardParentDNSName(dnsName string) string {
-	return strings.TrimPrefix(dnsName, "*.")
-}
-
-func (s *opnsenseService) aliasRowToEndpoint(parentRow integration.HostOverrideRow) (UnboundEndpoint, error) {
-	parentDNS, err := s.buildDNSName(parentRow.Hostname, parentRow.Domain)
+func aliasRowToEndpoint(parentRow integration.HostOverrideRow) (UnboundEndpoint, error) {
+	parentDNS, err := buildDNSName(parentRow.Hostname, parentRow.Domain)
 	if err != nil {
-		return UnboundEndpoint{}, fmt.Errorf("failed to build parent dns name; %w", err)
+		return UnboundEndpoint{}, fmt.Errorf("failed to build parent dns name: %w", err)
 	}
 
 	return UnboundEndpoint{
@@ -354,7 +305,7 @@ func (s *opnsenseService) applyWildcardAlias(ctx context.Context, ep UnboundEndp
 	}
 
 	parentDNS := wildcardParentDNSName(ep.DNSName)
-	parentKey := parentDNS + ":A"
+	parentKey := dnsKey(parentDNS, integration.ARecord)
 	parentRow, ok := uuidMap[parentKey]
 	if !ok {
 		slog.WarnContext(ctx, "parent host override not found for wildcard, skipping", "dnsName", ep.DNSName, "parentDNS", parentDNS)
@@ -366,23 +317,22 @@ func (s *opnsenseService) applyWildcardAlias(ctx context.Context, ep UnboundEndp
 			ep.DNSName, ep.Targets, parentDNS, parentRow.Server)
 	}
 
-	aliasKey := ep.DNSName + ":A"
+	aliasKey := dnsKey(ep.DNSName, integration.ARecord)
+	fields := endpointToAliasFields(parentRow.UUID)
 	if existingAlias, ok := aliasByDNSKey[aliasKey]; ok {
-		fields := s.endpointToAliasFields(parentRow.UUID)
 		if err := s.client.SetHostAlias(ctx, existingAlias.UUID, fields); err != nil {
-			return false, fmt.Errorf("failed to update wildcard alias %s; %w", ep.DNSName, err)
+			return false, fmt.Errorf("failed to update wildcard alias %s: %w", ep.DNSName, err)
 		}
 	} else {
-		fields := s.endpointToAliasFields(parentRow.UUID)
 		if _, err := s.client.AddHostAlias(ctx, fields); err != nil {
-			return false, fmt.Errorf("failed to create wildcard alias %s; %w", ep.DNSName, err)
+			return false, fmt.Errorf("failed to create wildcard alias %s: %w", ep.DNSName, err)
 		}
 	}
 
 	return true, nil
 }
 
-func (s *opnsenseService) endpointToAliasFields(parentUUID string) integration.HostAliasFields {
+func endpointToAliasFields(parentUUID string) integration.HostAliasFields {
 	return integration.HostAliasFields{
 		Enabled:  "1",
 		Host:     parentUUID,

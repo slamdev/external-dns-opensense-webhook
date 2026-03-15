@@ -38,7 +38,7 @@ func MockOpnsenseServer() (string, func()) {
 	})
 
 	mux.HandleFunc("POST /api/unbound/settings/add_host_override/", func(w http.ResponseWriter, _ *http.Request) {
-		resp := integration.AddHostOverrideResponse{
+		resp := integration.AddResponse{
 			Result: "saved",
 			UUID:   uuid.New().String(),
 		}
@@ -80,7 +80,7 @@ func MockOpnsenseServer() (string, func()) {
 	})
 
 	mux.HandleFunc("POST /api/unbound/settings/add_host_alias/", func(w http.ResponseWriter, _ *http.Request) {
-		resp := integration.AddHostOverrideResponse{
+		resp := integration.AddResponse{
 			Result: "saved",
 			UUID:   uuid.New().String(),
 		}
