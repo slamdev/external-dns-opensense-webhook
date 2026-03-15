@@ -101,7 +101,7 @@ func (a *app) injectWebookHandler(mux *http.ServeMux, controller externaldnsapi.
 
 func (a *app) configureHealthChecker() {
 	healthChecks := []healthlib.Check{
-		integration.OpnsenseHealthCheck(a.opnsenseClient),
+		a.opnsenseClient.HealthCheck(),
 	}
 	a.healthChecker = integration.HealthChecker(healthChecks...)
 }

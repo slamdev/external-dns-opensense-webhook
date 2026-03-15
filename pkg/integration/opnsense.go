@@ -15,6 +15,14 @@ import (
 	"github.com/alexliesenfeld/health"
 )
 
+const (
+	ARecord   = "A"
+	TXTRecord = "TXT"
+
+	savedResponse   = "saved"
+	deletedResponse = "deleted"
+)
+
 type OpnsenseClient struct {
 	baseURL    string
 	httpClient *http.Client
@@ -37,16 +45,16 @@ func CreateOpnsenseClient(baseURL string, apiKey string, apiSecret string, insec
 	}, nil
 }
 
-func OpnsenseHealthCheck(client *OpnsenseClient) health.Check {
+func (c *OpnsenseClient) HealthCheck() health.Check {
 	return health.Check{
 		Name: "opnsense",
 		Check: func(ctx context.Context) error {
-			healthURL := client.baseURL + "/api/core/system/status"
+			healthURL := c.baseURL + "/api/core/system/status"
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, http.NoBody)
 			if err != nil {
 				return fmt.Errorf("failed to create health check request: %w", err)
 			}
-			resp, err := client.httpClient.Do(req) //nolint:gosec
+			resp, err := c.httpClient.Do(req) //nolint:gosec
 			if err != nil {
 				return fmt.Errorf("failed to perform health check: %w", err)
 			}
@@ -130,12 +138,6 @@ type SearchHostAliasResponse struct {
 	Current  int            `json:"current"`
 }
 
-const ARecord = "A"
-const TXTRecord = "TXT"
-
-const savedResponse = "saved"
-const deletedResponse = "deleted"
-
 func (c *OpnsenseClient) SearchHostOverrides(ctx context.Context) ([]HostOverrideRow, error) {
 	reqBody := SearchRequest{
 		Current:  1,
@@ -157,41 +159,15 @@ func (c *OpnsenseClient) SearchHostOverrides(ctx context.Context) ([]HostOverrid
 // New resource types should follow this same pattern.
 
 func (c *OpnsenseClient) AddHostOverride(ctx context.Context, fields HostOverrideFields) (string, error) {
-	reqBody := HostOverrideRequest{Host: fields}
-	var resp AddResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/api/unbound/settings/add_host_override/", reqBody, &resp); err != nil {
-		return "", fmt.Errorf("failed to add host override: %w", err)
-	}
-	if resp.Result != savedResponse {
-		return "", fmt.Errorf("unexpected result from add host override: %s", resp.Result)
-	}
-	slog.InfoContext(ctx, "adding host override", "host", fields)
-	return resp.UUID, nil
+	return doAdd(ctx, c, "/api/unbound/settings/add_host_override/", HostOverrideRequest{Host: fields}, "host override", fields)
 }
 
 func (c *OpnsenseClient) SetHostOverride(ctx context.Context, uuid string, fields HostOverrideFields) error {
-	reqBody := HostOverrideRequest{Host: fields}
-	var resp MutationResponse
-	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/unbound/settings/set_host_override/%s", uuid), reqBody, &resp); err != nil {
-		return fmt.Errorf("failed to set host override %s: %w", uuid, err)
-	}
-	if resp.Result != savedResponse {
-		return fmt.Errorf("unexpected result from set host override: %s", resp.Result)
-	}
-	slog.InfoContext(ctx, "setting host override", "host", fields)
-	return nil
+	return doSet(ctx, c, "/api/unbound/settings/set_host_override/", uuid, HostOverrideRequest{Host: fields}, "host override", fields)
 }
 
 func (c *OpnsenseClient) DelHostOverride(ctx context.Context, uuid string) error {
-	var resp MutationResponse
-	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/unbound/settings/del_host_override/%s", uuid), struct{}{}, &resp); err != nil {
-		return fmt.Errorf("failed to delete host override %s: %w", uuid, err)
-	}
-	if resp.Result != deletedResponse {
-		return fmt.Errorf("unexpected result from delete host override: %s", resp.Result)
-	}
-	slog.InfoContext(ctx, "deleting host override", "host", uuid)
-	return nil
+	return doDel(ctx, c, "/api/unbound/settings/del_host_override/", uuid, "host override")
 }
 
 func (c *OpnsenseClient) Restart(ctx context.Context) error {
@@ -199,7 +175,7 @@ func (c *OpnsenseClient) Restart(ctx context.Context) error {
 	if err := c.doJSON(ctx, http.MethodPost, "/api/unbound/service/restart", struct{}{}, &resp); err != nil {
 		return fmt.Errorf("failed to restart unbound service: %w", err)
 	}
-	slog.InfoContext(ctx, "restarting unbound service")
+	slog.InfoContext(ctx, "restarted unbound service")
 	return nil
 }
 
@@ -217,40 +193,50 @@ func (c *OpnsenseClient) SearchHostAliases(ctx context.Context) ([]HostAliasRow,
 }
 
 func (c *OpnsenseClient) AddHostAlias(ctx context.Context, fields HostAliasFields) (string, error) {
-	reqBody := HostAliasRequest{Alias: fields}
-	var resp AddResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/api/unbound/settings/add_host_alias/", reqBody, &resp); err != nil {
-		return "", fmt.Errorf("failed to add host alias: %w", err)
-	}
-	if resp.Result != savedResponse {
-		return "", fmt.Errorf("unexpected result from add host alias: %s", resp.Result)
-	}
-	slog.InfoContext(ctx, "adding host alias", "alias", fields)
-	return resp.UUID, nil
+	return doAdd(ctx, c, "/api/unbound/settings/add_host_alias/", HostAliasRequest{Alias: fields}, "host alias", fields)
 }
 
 func (c *OpnsenseClient) SetHostAlias(ctx context.Context, uuid string, fields HostAliasFields) error {
-	reqBody := HostAliasRequest{Alias: fields}
-	var resp MutationResponse
-	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/unbound/settings/set_host_alias/%s", uuid), reqBody, &resp); err != nil {
-		return fmt.Errorf("failed to set host alias %s: %w", uuid, err)
-	}
-	if resp.Result != savedResponse {
-		return fmt.Errorf("unexpected result from set host alias: %s", resp.Result)
-	}
-	slog.InfoContext(ctx, "setting host alias", "alias", fields)
-	return nil
+	return doSet(ctx, c, "/api/unbound/settings/set_host_alias/", uuid, HostAliasRequest{Alias: fields}, "host alias", fields)
 }
 
 func (c *OpnsenseClient) DelHostAlias(ctx context.Context, uuid string) error {
+	return doDel(ctx, c, "/api/unbound/settings/del_host_alias/", uuid, "host alias")
+}
+
+func doAdd[Req any, Fields any](ctx context.Context, c *OpnsenseClient, path string, reqBody Req, label string, fields Fields) (string, error) {
+	var resp AddResponse
+	if err := c.doJSON(ctx, http.MethodPost, path, reqBody, &resp); err != nil {
+		return "", fmt.Errorf("failed to add %s: %w", label, err)
+	}
+	if resp.Result != savedResponse {
+		return "", fmt.Errorf("unexpected result from add %s: %s", label, resp.Result)
+	}
+	slog.InfoContext(ctx, "added "+label, label, fields)
+	return resp.UUID, nil
+}
+
+func doSet[Req any, Fields any](ctx context.Context, c *OpnsenseClient, basePath string, uuid string, reqBody Req, label string, fields Fields) error {
 	var resp MutationResponse
-	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/unbound/settings/del_host_alias/%s", uuid), struct{}{}, &resp); err != nil {
-		return fmt.Errorf("failed to delete host alias %s: %w", uuid, err)
+	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("%s%s", basePath, uuid), reqBody, &resp); err != nil {
+		return fmt.Errorf("failed to set %s %s: %w", label, uuid, err)
+	}
+	if resp.Result != savedResponse {
+		return fmt.Errorf("unexpected result from set %s: %s", label, resp.Result)
+	}
+	slog.InfoContext(ctx, "set "+label, label, fields)
+	return nil
+}
+
+func doDel(ctx context.Context, c *OpnsenseClient, basePath string, uuid string, label string) error {
+	var resp MutationResponse
+	if err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("%s%s", basePath, uuid), struct{}{}, &resp); err != nil {
+		return fmt.Errorf("failed to delete %s %s: %w", label, uuid, err)
 	}
 	if resp.Result != deletedResponse {
-		return fmt.Errorf("unexpected result from delete host alias: %s", resp.Result)
+		return fmt.Errorf("unexpected result from delete %s: %s", label, resp.Result)
 	}
-	slog.InfoContext(ctx, "deleting host alias", "alias", uuid)
+	slog.InfoContext(ctx, "deleted "+label, label, uuid)
 	return nil
 }
 
