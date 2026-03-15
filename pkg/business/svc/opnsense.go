@@ -29,16 +29,16 @@ func NewOpnsenseService(client *integration.OpnsenseClient, dryRun bool) Opnsens
 func (s *opnsenseService) ListEndpoints(ctx context.Context) ([]UnboundEndpoint, error) {
 	rows, err := s.client.SearchHostOverrides(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to search host overrides: %w", err)
+		return nil, fmt.Errorf("listing host overrides: %w", err)
 	}
 	endpoints, err := integration.MapSliceErr(rows, hostRowToEndpoint)
 	if err != nil {
-		return nil, fmt.Errorf("failed to map host rows to endpoints: %w", err)
+		return nil, fmt.Errorf("converting host rows to endpoints: %w", err)
 	}
 
 	aliasRows, err := s.client.SearchHostAliases(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to search host aliases: %w", err)
+		return nil, fmt.Errorf("listing host aliases: %w", err)
 	}
 
 	hostByUUID := buildHostByUUID(rows)
@@ -77,47 +77,22 @@ func (s *opnsenseService) ApplyChanges(ctx context.Context, toCreate []UnboundEn
 		return err
 	}
 
-	requiresRestart := false
-
-	for _, ep := range toDelete {
-		if isWildcard(ep.DNSName) {
-			key := dnsKey(ep.DNSName, ep.RecordType)
-			existingAlias, ok := state.aliasByDNSKey[key]
-			if !ok {
-				slog.WarnContext(ctx, "wildcard alias to delete not found", "dnsName", ep.DNSName, "type", ep.RecordType)
-				continue
-			}
-			if err := s.client.DelHostAlias(ctx, existingAlias.UUID); err != nil {
-				return fmt.Errorf("failed to delete wildcard alias %s: %w", ep.DNSName, err)
-			}
-			requiresRestart = true
-			continue
-		}
-		key := dnsKey(ep.DNSName, ep.RecordType)
-		existingHost, ok := state.uuidMap[key]
-		if !ok {
-			slog.WarnContext(ctx, "record to delete not found", "dnsName", ep.DNSName, "type", ep.RecordType)
-			continue
-		}
-		if err := s.client.DelHostOverride(ctx, existingHost.UUID); err != nil {
-			return fmt.Errorf("failed to delete %s: %w", ep.DNSName, err)
-		}
-		requiresRestart = true
-	}
-
-	changed, err := s.upsertEndpoints(ctx, toUpdate, state, "update")
+	deleted, err := s.deleteEndpoints(ctx, toDelete, state)
 	if err != nil {
 		return err
 	}
-	requiresRestart = requiresRestart || changed
 
-	changed, err = s.upsertEndpoints(ctx, toCreate, state, "create")
+	updated, err := s.upsertEndpoints(ctx, toUpdate, state, "update")
 	if err != nil {
 		return err
 	}
-	requiresRestart = requiresRestart || changed
 
-	if requiresRestart {
+	created, err := s.upsertEndpoints(ctx, toCreate, state, "create")
+	if err != nil {
+		return err
+	}
+
+	if deleted || updated || created {
 		if err := s.client.Restart(ctx); err != nil {
 			return fmt.Errorf("failed to restart unbound: %w", err)
 		}
@@ -131,10 +106,40 @@ type applyState struct {
 	aliasByDNSKey map[string]integration.HostAliasRow
 }
 
+func (s *opnsenseService) deleteEndpoints(ctx context.Context, endpoints []UnboundEndpoint, state *applyState) (bool, error) {
+	changed := false
+	for _, ep := range endpoints {
+		if isWildcard(ep.DNSName) {
+			key := dnsKey(ep.DNSName, ep.RecordType)
+			existingAlias, ok := state.aliasByDNSKey[key]
+			if !ok {
+				slog.WarnContext(ctx, "wildcard alias to delete not found", "dnsName", ep.DNSName, "type", ep.RecordType)
+				continue
+			}
+			if err := s.client.DelHostAlias(ctx, existingAlias.UUID); err != nil {
+				return false, fmt.Errorf("failed to delete wildcard alias %s: %w", ep.DNSName, err)
+			}
+			changed = true
+			continue
+		}
+		key := dnsKey(ep.DNSName, ep.RecordType)
+		existingHost, ok := state.uuidMap[key]
+		if !ok {
+			slog.WarnContext(ctx, "record to delete not found", "dnsName", ep.DNSName, "type", ep.RecordType)
+			continue
+		}
+		if err := s.client.DelHostOverride(ctx, existingHost.UUID); err != nil {
+			return false, fmt.Errorf("failed to delete %s: %w", ep.DNSName, err)
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
 func (s *opnsenseService) fetchApplyState(ctx context.Context) (*applyState, error) {
 	existingRows, err := s.client.SearchHostOverrides(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to search host overrides: %w", err)
+		return nil, fmt.Errorf("fetching host overrides: %w", err)
 	}
 
 	hostByUUID := buildHostByUUID(existingRows)
@@ -153,7 +158,7 @@ func (s *opnsenseService) fetchApplyState(ctx context.Context) (*applyState, err
 	// Build alias lookup: "*.parent.domain:A" -> alias row
 	existingAliases, err := s.client.SearchHostAliases(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to search host aliases: %w", err)
+		return nil, fmt.Errorf("fetching host aliases: %w", err)
 	}
 	aliasByDNSKey := make(map[string]integration.HostAliasRow)
 	for _, match := range matchWildcardAliases(ctx, existingAliases, hostByUUID) {
@@ -213,9 +218,9 @@ func isTXTDataOnlyChange(newHost integration.HostOverrideFields, existingHost in
 }
 
 func endpointToHostFields(endpoint UnboundEndpoint) (integration.HostOverrideFields, error) {
-	hostname, domain, err := explodeHostName(endpoint.DNSName)
+	hostname, domain, err := splitDNSName(endpoint.DNSName)
 	if err != nil {
-		return integration.HostOverrideFields{}, fmt.Errorf("failed to explode dns name %+v: %w", endpoint.DNSName, err)
+		return integration.HostOverrideFields{}, fmt.Errorf("failed to split dns name %+v: %w", endpoint.DNSName, err)
 	}
 
 	if len(endpoint.Targets) != 1 {
@@ -266,7 +271,7 @@ func hostRowToEndpoint(row integration.HostOverrideRow) (UnboundEndpoint, error)
 	}, nil
 }
 
-func explodeHostName(hostName string) (string, string, error) {
+func splitDNSName(hostName string) (string, string, error) {
 	dotCount := strings.Count(hostName, ".")
 	if dotCount == 0 {
 		return "", "", fmt.Errorf("hostname must contain at least one dot, got %q", hostName)

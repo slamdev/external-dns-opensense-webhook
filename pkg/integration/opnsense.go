@@ -28,7 +28,7 @@ type OpnsenseClient struct {
 	httpClient *http.Client
 }
 
-func CreateOpnsenseClient(baseURL string, apiKey string, apiSecret string, insecure bool) (*OpnsenseClient, error) {
+func NewOpnsenseClient(baseURL string, apiKey string, apiSecret string, insecure bool) (*OpnsenseClient, error) {
 	if baseURL == "" {
 		return nil, errors.New("baseURL must not be empty")
 	}
@@ -205,7 +205,7 @@ func (c *OpnsenseClient) DelHostAlias(ctx context.Context, uuid string) error {
 	return doDel(ctx, c, "/api/unbound/settings/del_host_alias/", uuid, "host alias")
 }
 
-func doAdd[Req any, Fields any](ctx context.Context, c *OpnsenseClient, path string, reqBody Req, label string, fields Fields) (string, error) {
+func doAdd(ctx context.Context, c *OpnsenseClient, path string, reqBody any, label string, fields any) (string, error) {
 	var resp AddResponse
 	if err := c.doJSON(ctx, http.MethodPost, path, reqBody, &resp); err != nil {
 		return "", fmt.Errorf("failed to add %s: %w", label, err)
@@ -213,11 +213,11 @@ func doAdd[Req any, Fields any](ctx context.Context, c *OpnsenseClient, path str
 	if resp.Result != savedResponse {
 		return "", fmt.Errorf("unexpected result from add %s: %s", label, resp.Result)
 	}
-	slog.InfoContext(ctx, "added "+label, label, fields)
+	slog.InfoContext(ctx, "added "+label, "resource", fields)
 	return resp.UUID, nil
 }
 
-func doSet[Req any, Fields any](ctx context.Context, c *OpnsenseClient, basePath string, uuid string, reqBody Req, label string, fields Fields) error {
+func doSet(ctx context.Context, c *OpnsenseClient, basePath string, uuid string, reqBody any, label string, fields any) error {
 	var resp MutationResponse
 	if err := c.doJSON(ctx, http.MethodPost, basePath+uuid, reqBody, &resp); err != nil {
 		return fmt.Errorf("failed to set %s %s: %w", label, uuid, err)
@@ -225,7 +225,7 @@ func doSet[Req any, Fields any](ctx context.Context, c *OpnsenseClient, basePath
 	if resp.Result != savedResponse {
 		return fmt.Errorf("unexpected result from set %s: %s", label, resp.Result)
 	}
-	slog.InfoContext(ctx, "set "+label, label, fields)
+	slog.InfoContext(ctx, "set "+label, "resource", fields)
 	return nil
 }
 
@@ -237,7 +237,7 @@ func doDel(ctx context.Context, c *OpnsenseClient, basePath string, uuid string,
 	if resp.Result != deletedResponse {
 		return fmt.Errorf("unexpected result from delete %s: %s", label, resp.Result)
 	}
-	slog.InfoContext(ctx, "deleted "+label, label, uuid)
+	slog.InfoContext(ctx, "deleted "+label, "uuid", uuid)
 	return nil
 }
 

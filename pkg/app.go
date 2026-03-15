@@ -127,7 +127,7 @@ func (a *app) configureTelemetry(ctx context.Context) error {
 
 func (a *app) configureOpnsenseClient() error {
 	opnsenseURL := url.URL(a.config.Opnsense.URL)
-	client, err := integration.CreateOpnsenseClient(opnsenseURL.String(), a.config.Opnsense.APIKey, a.config.Opnsense.APISecret, a.config.Opnsense.Insecure)
+	client, err := integration.NewOpnsenseClient(opnsenseURL.String(), a.config.Opnsense.APIKey, a.config.Opnsense.APISecret, a.config.Opnsense.Insecure)
 	if err != nil {
 		return fmt.Errorf("failed to create opnsense client; %w", err)
 	}
