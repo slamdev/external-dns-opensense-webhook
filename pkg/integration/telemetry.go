@@ -266,15 +266,11 @@ func labelServerRequest(ctx context.Context, requestID string) {
 var telemetryURLPathPatterns = map[*regexp.Regexp]string{
 	regexp.MustCompile(`/api/unbound/settings/set_host_override/.+`): "/api/unbound/settings/set_host_override/:id",
 	regexp.MustCompile(`/api/unbound/settings/del_host_override/.+`): "/api/unbound/settings/del_host_override/:id",
-	regexp.MustCompile(`/api/unbound/settings/set_host_alias/.+`):    "/api/unbound/settings/set_host_alias/:id",
-	regexp.MustCompile(`/api/unbound/settings/del_host_alias/.+`):    "/api/unbound/settings/del_host_alias/:id",
 }
 
 var telemetryURLPathExactMatches = []string{
 	"/api/unbound/settings/search_host_override/",
 	"/api/unbound/settings/add_host_override/",
-	"/api/unbound/settings/search_host_alias/",
-	"/api/unbound/settings/add_host_alias/",
 	"/api/unbound/service/restart",
 	"/api/core/system/status",
 }

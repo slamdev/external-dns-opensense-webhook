@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	ARecord   = "A"
-	TXTRecord = "TXT"
+	ARecord = "A"
 
 	savedResponse   = "saved"
 	deletedResponse = "deleted"
@@ -83,8 +82,7 @@ type SearchHostOverrideResponse struct {
 }
 
 type HostOverrideRow struct {
-	UUID       string `json:"uuid"`
-	AliasCount string `json:"aliascount"`
+	UUID string `json:"uuid"`
 	HostOverrideFields
 }
 
@@ -105,7 +103,7 @@ type HostOverrideRequest struct {
 	Host HostOverrideFields `json:"host"`
 }
 
-// AddResponse is returned by add endpoints for both host overrides and aliases.
+// AddResponse is returned by add endpoints for host overrides.
 type AddResponse struct {
 	Result string `json:"result"`
 	UUID   string `json:"uuid"`
@@ -113,30 +111,6 @@ type AddResponse struct {
 
 type MutationResponse struct {
 	Result string `json:"result"`
-}
-
-type HostAliasFields struct {
-	Enabled     string `json:"enabled"`
-	Host        string `json:"host"`     // Parent host override UUID
-	Hostname    string `json:"hostname"` // "*" for wildcard
-	Domain      string `json:"domain"`   // "" for wildcard aliases
-	Description string `json:"description"`
-}
-
-type HostAliasRow struct {
-	UUID string `json:"uuid"`
-	HostAliasFields
-}
-
-type HostAliasRequest struct {
-	Alias HostAliasFields `json:"alias"`
-}
-
-type SearchHostAliasResponse struct {
-	Rows     []HostAliasRow `json:"rows"`
-	RowCount int            `json:"rowCount"`
-	Total    int            `json:"total"`
-	Current  int            `json:"current"`
 }
 
 func (c *OpnsenseClient) SearchHostOverrides(ctx context.Context) ([]HostOverrideRow, error) {
@@ -151,13 +125,6 @@ func (c *OpnsenseClient) SearchHostOverrides(ctx context.Context) ([]HostOverrid
 	}
 	return resp.Rows, nil
 }
-
-// Host override and host alias CRUD methods follow a uniform pattern:
-// - Search: POST search endpoint with pagination -> response with Rows
-// - Add: POST add endpoint with fields -> AddResponse with UUID
-// - Set: POST set endpoint with UUID + fields -> MutationResponse
-// - Del: POST del endpoint with UUID -> MutationResponse
-// New resource types should follow this same pattern.
 
 func (c *OpnsenseClient) AddHostOverride(ctx context.Context, fields HostOverrideFields) (string, error) {
 	return doAdd(ctx, c, "/api/unbound/settings/add_host_override/", HostOverrideRequest{Host: fields}, "host override", fields)
@@ -178,31 +145,6 @@ func (c *OpnsenseClient) Restart(ctx context.Context) error {
 	}
 	slog.InfoContext(ctx, "restarted unbound service")
 	return nil
-}
-
-func (c *OpnsenseClient) SearchHostAliases(ctx context.Context) ([]HostAliasRow, error) {
-	reqBody := SearchRequest{
-		Current:  1,
-		RowCount: -1,
-		Sort:     map[string]string{"hostname": "asc"},
-	}
-	var resp SearchHostAliasResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/api/unbound/settings/search_host_alias/", reqBody, &resp); err != nil {
-		return nil, fmt.Errorf("failed to search host aliases: %w", err)
-	}
-	return resp.Rows, nil
-}
-
-func (c *OpnsenseClient) AddHostAlias(ctx context.Context, fields HostAliasFields) (string, error) {
-	return doAdd(ctx, c, "/api/unbound/settings/add_host_alias/", HostAliasRequest{Alias: fields}, "host alias", fields)
-}
-
-func (c *OpnsenseClient) SetHostAlias(ctx context.Context, uuid string, fields HostAliasFields) error {
-	return doSet(ctx, c, "/api/unbound/settings/set_host_alias/", uuid, HostAliasRequest{Alias: fields}, "host alias", fields)
-}
-
-func (c *OpnsenseClient) DelHostAlias(ctx context.Context, uuid string) error {
-	return doDel(ctx, c, "/api/unbound/settings/del_host_alias/", uuid, "host alias")
 }
 
 func doAdd(ctx context.Context, c *OpnsenseClient, path string, reqBody any, label string, fields any) (string, error) {
